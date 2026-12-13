@@ -22,7 +22,12 @@
     return {time:crowdTime, mood:game.customerMood(), gaze:!!game.reaction && game.elapsed<game.reaction.until,
       sigh:game.lossTimers[game.patience]>0?1-game.lossTimers[game.patience]/C.lossDuration:-1, arrivalAge:crowdTime-joinedAt};
   }
-  let lastSpeaker = '';
+  let nextSpeech = 0, spokenReaction = null, previousLine = '';
+  const crowdLines = [
+    ['라떼 마실까?', '메뉴 먼저 봐 두자.', '천천히 하세요.', '여기 커피 맛있대요.'],
+    ['우리 차례는 언제지?', '줄이 또 늘었네.', '주문 중이신 거죠?', '시간이 좀 걸리네.'],
+    ['조금만 서둘러 주세요.', '아직도 기다려야 해?', '줄이 여기까지 왔어요.', '벌써 몇 분째야?']
+  ];
   let lastView = '', lastFrame = 0, lastBoard = '';
   const byId = id => document.getElementById(id);
   function tone(frequency,duration=.09,delay=0,type='square') {
@@ -83,11 +88,11 @@
   function selectionStrip(){
     const clocks=Array.from({length:C.patience},(_,i)=>'<svg class="patience-clock '+clockClass(i)+'" viewBox="0 0 16 16" aria-hidden="true"><path class="rim" d="M5 1h6v1h2v2h2v8h-2v2h-2v1H5v-1H3v-2H1V4h2V2h2z"/><path class="dial" d="M5 3h6v1h2v8h-2v1H5v-1H3V4h2z"/><path class="hands" d="M7 4h2v4h3v2H7z"/></svg>').join('');
     const trail=game.menuPath().map((part,i,parts)=>i===parts.length-1?'<strong>'+part+'</strong>':part).join(' <i aria-hidden="true">›</i> ');
-    return '<div class="order-strip"><nav class="menu-trail" aria-label="현재 메뉴"><b>현재 메뉴</b><div>'+trail+'</div></nav><div class="order-status"><span id="hud"></span><span class="patience" role="img" aria-label="손님 인내심 '+game.patience+'칸 남음"><b>손님 인내심</b>'+clocks+'</span></div><div class="selection" role="status"><b>방금 선택</b> '+game.lastChoice+'</div><div class="current-order"><b>담은 주문</b> '+orderText()+'</div></div>';
+    return '<div class="order-strip"><nav class="menu-trail" aria-label="현재 메뉴"><b>현재 메뉴</b><div>'+trail+'</div></nav><div class="order-status"><span id="hud"></span><span class="patience" role="img" aria-label="손님 인내심 '+game.patience+'칸 남음"><b>손님 인내심</b>'+clocks+'</span></div><div class="selection" role="status"><b>방금 선택</b> '+game.lastChoice+'</div><div class="current-order"><b>담은 주문</b> '+orderText()+'</div>'+packingShelf()+'</div>';
   }
   function cabinet(inner,extra=''){
     const thought='<aside class="thought" aria-label="기억할 주문"><b>손자 부탁</b><div><i class="cup-icon iced" aria-hidden="true"></i><span>아이스<br><strong>아메리카노</strong></span><em>2잔</em></div><div><i class="cup-icon hot" aria-hidden="true"></i><span>따뜻한<br><strong>초코라떼</strong></span><em>1잔</em></div><small>포장해 가야지…</small></aside>';
-    return thought+'<button class="worker-hit" data-act="help" aria-label="카운터의 알바생에게 물어보기" hidden></button><aside class="staff-speech" id="staff-speech" hidden><b>알바생</b><span></span><button class="pixel-button" data-act="resume">계속 주문하기</button></aside><aside class="overheard" id="overheard" hidden><b>대기 손님</b><span></span></aside><section class="cabinet '+extra+'"><div class="shell"><div class="kiosk-head"><b>틈 커피</b><small>주문 전용</small></div>'+(game.started&&game.phase!=='mode'?selectionStrip():'')+inner+'</div><div class="slot"></div></section>';
+    return thought+'<button class="worker-hit" data-act="help" aria-label="카운터의 알바생에게 물어보기" hidden></button><aside class="staff-speech" id="staff-speech" hidden><b>알바생</b><span></span><button class="pixel-button" data-act="resume">계속 주문하기</button></aside><section class="cabinet '+extra+'"><div class="shell"><div class="kiosk-head"><b>틈 커피</b><small>주문 전용</small></div>'+(game.started&&game.phase!=='mode'?selectionStrip():'')+inner+'</div><div class="slot"></div><div class="crowd-voices"></div></section>';
   }
   function artAd(){
     const c=byId('ad').getContext('2d');
@@ -101,6 +106,19 @@
   function menuHome(){
     return cabinet('<div class="ad"><div><small>TEUM COFFEE</small><strong>오늘의 커피<br>아메리카노</strong></div><canvas id="ad" width="86" height="74"></canvas></div><div class="mode-buttons"><button data-act="takeout">포장하기</button><button data-act="store">먹고 가기</button></div>','welcome');
   }
+  let packedSlot=-1, packedAt=0;
+  function packingShelf(){
+    const cups=[];
+    game.order.items.forEach((item,slot)=>{
+      for(let i=0;i<(item.qty||0);i++){
+        const delay=packedAt+i*180-performance.now();
+        const arriving=slot===packedSlot && delay>-280;
+        cups.push('<i aria-hidden="true" class="packed-cup '+(item.temp==='ICE'?'iced':'hot')+
+          (arriving?' landing':'')+'" style="animation-delay:'+delay+'ms"></i>');
+      }
+    });
+    return '<div class="packing-shelf" aria-label="포장대 '+cups.length+'잔"><b>포장대</b>'+cups.join('')+'</div>';
+  }
   function orderText(){
     const entries=game.order.items.filter(i=>i.drink).map(i=>[drinks[i.drink],i.temp,i.qty&&'×'+i.qty].filter(Boolean).join(' '));
     return [game.order.mode==='takeout'?'포장':'매장', ...entries].join('　·　');
@@ -111,7 +129,7 @@
   function drawBoard(){
     const canvas=byId('board');
     if (!canvas) return;
-    const progress=Math.max(0,Math.min(1,game.moveTime/C.tick));
+    const progress=Math.max(0,Math.min(1,game.moveTime/game.stepInterval));
     const key=JSON.stringify([game.body,game.nextDirection,progress,game.stage,game.phase,canvas.clientWidth]);
     if(key===lastBoard)return;
     lastBoard=key;
@@ -201,16 +219,35 @@
       worker.style.left=left+'%';
       if(help&&!help.hidden)help.style.left=Math.max(1,left-5)+'%';
     }
-    const bubble=byId('overheard');
-    if(!bubble)return;
-    const sinceArrival=(game.elapsed-C.firstArrival)%C.arrival;
-    const hit=game.reaction && game.elapsed<game.reaction.until;
-    bubble.hidden=!game.queue || (!hit && (game.customerMood()===0 || sinceArrival>2.6));
-    if(bubble.hidden){lastSpeaker='';return;}
-    const words=hit?game.reaction.text:game.customerWords();
-    bubble.dataset.mood=String(hit?game.reaction.mood:game.customerMood());
-    bubble.lastElementChild.textContent='“'+words+'”';
-    if(lastSpeaker!==words){bubble.animate([{translate:'0 4px'},{translate:'0 0'}],{duration:120,easing:'steps(2)'});lastSpeaker=words;}
+    const voices=app.querySelector('.crowd-voices');
+    if(!voices || !game.queue){nextSpeech=crowdTime+0.5;return;}
+    for(const bubble of [...voices.children]){
+      if(crowdTime>=Number(bubble.dataset.until))bubble.remove();
+    }
+    const reaction=game.reaction;
+    const hit=reaction && reaction!==spokenReaction && game.elapsed<reaction.until;
+    if(!hit && crowdTime<nextSpeech)return;
+    const pressure=Math.min(1,game.elapsed/100 + game.furthestStage/15);
+    nextSpeech=crowdTime+(3.8-2.7*pressure)*(0.85+Math.random()*0.3);
+    const mood=hit?reaction.mood:Math.random()<pressure?2:Math.random()<pressure+0.2?1:0;
+    const lines=crowdLines[mood].filter(line=>line!==previousLine);
+    const words=hit?reaction.text:lines[Math.floor(Math.random()*lines.length)];
+    if(hit)spokenReaction=reaction;
+    previousLine=words;
+    const occupied=new Set([...voices.children].map(b=>Number(b.dataset.spot)));
+    const open=[0,1,2,3,4,5].filter(spot=>!occupied.has(spot));
+    if(!open.length)return;
+    const spot=open[Math.floor(Math.random()*open.length)];
+    const bubble=document.createElement('aside');
+    bubble.className='overheard';
+    bubble.dataset.spot=String(spot);
+    bubble.dataset.side=spot<3?'left':'right';
+    bubble.dataset.mood=String(mood);
+    bubble.dataset.until=String(crowdTime+2.7+Math.random()*0.6);
+    bubble.style.bottom=(12+(spot%3)*26+Math.random()*7)+'%';
+    bubble.style.setProperty('--voice-gap',(5+Math.random()*10)+'px');
+    bubble.textContent='“'+words+'”';
+    voices.append(bubble);
   }
   function clock(){const t=Math.ceil(C.limit-game.elapsed);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');}
   function ending(){
@@ -233,12 +270,20 @@
       world.className=p==='title'?'street':p==='opening'?'opening':p==='phone'?'phone-mode':board||['mode','card'].includes(p)?'kiosk-mode':'inside';
       if(p==='title'||p==='opening')Street.paint(scenery,0);
       else cafe();
-      if(p==='title')app.innerHTML='<button class="start" data-act="start">START</button>';
+      if(p==='title')app.innerHTML='<div class="title-screen"><div class="title-heading"><h1>키오스크<br>이용해주세요</h1></div><button class="start" data-act="start">START</button></div><small class="title-credit">2025-11043 홍채영</small>';
       else if(p==='opening')app.replaceChildren();
       else if(p==='intro'){app.innerHTML=talk(...dialogue[line]);drawFace(app.querySelector('.face'),line===1);}
       else if(p==='ring')app.innerHTML='<div class="notification"><div class="sms-alert"><i class="mail-icon" aria-hidden="true"></i><div><b>띠링!</b><strong>문자가 왔어요</strong></div></div><button class="pixel-button" data-act="open-phone">핸드폰 확인하기</button></div>';
       else if(p==='phone'){app.innerHTML=handset('approach','키오스크 앞으로 가기');paintGrandson(app.querySelector('.grandson'));}
-      else if(p==='mode'){app.innerHTML=menuHome();artAd();}
+      else if(p==='mode'){
+        app.innerHTML=menuHome();artAd();
+        if(popup==='order-note'){
+          app.insertAdjacentHTML('beforeend','<dialog class="order-note" aria-labelledby="note-title"><h2 id="note-title">손자 부탁</h2><p>아이스 아메리카노 2잔<br>핫 초코라떼 1잔</p><button class="pixel-button" data-act="dismiss-note">확인</button></dialog>');
+          const note=app.querySelector('.order-note');
+          note.addEventListener('cancel',event=>{event.preventDefault();note.querySelector('button').click();});
+          note.showModal();
+        }
+      }
       else if(board){
         app.innerHTML=terminal();
         const cover=byId('cover');
@@ -278,7 +323,8 @@
       case 'start':opening=0;tone(523,.28,0,'sine');tone(784,.36,.1,'sine');setPhase('opening');break;
       case 'next':if(line<2){line++;tone(280,.035);render();}else{chime();setPhase('ring');}break;
       case 'open-phone':setPhase('phone');break;
-      case 'approach':setPhase('mode');break;
+      case 'approach':popup='order-note';setPhase('mode');break;
+      case 'dismiss-note':popup='';render();app.querySelector('[data-act=takeout]').focus();break;
       case 'takeout':case 'store':game.start(action);tone(720);render();break;
       case 'message':case 'help':if(game.phase==='play'){popup=action;game.hint();render();}break;
       case 'resume':popup='';game.closeHint();render();break;
@@ -296,6 +342,11 @@
     const dt=lastFrame?Math.min((now-lastFrame)/1000,.1):0;lastFrame=now;
     if(game.phase==='opening'&&!document.hidden){opening+=dt;Street.paint(scenery,Math.min(1,opening/.75));if(opening>=.95)setPhase('intro');}
     else game.update(dt);
+    if(game.event==='packed'){
+      packedSlot=game.history.at(-1).stage===3?0:1;
+      packedAt=performance.now();
+      for(let i=0;i<game.order.items[packedSlot].qty;i++)tone(230,.055,i*.18,'triangle');
+    }
     if(game.event==='arrival'){tone(148,.07,0,'triangle');tone(112,.09,.16,'triangle');}
     if(game.event){const frequency={select:640,collision:120,arrival:340}[game.event];if(frequency)tone(frequency);if(game.event==='collision')sighSound();game.event='';}
     render();kitchen(dt);requestAnimationFrame(frame);
