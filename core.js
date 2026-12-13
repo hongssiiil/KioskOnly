@@ -6,7 +6,7 @@
  */
 (function (root) {
   'use strict';
-  const C = { cols:9, rows:11, tick:0.12, limit:180, arrival:3, firstArrival:1, growth:3, maxLength:57, patience:3, lossDuration:1.2 };
+  const C = { cols:11, rows:13, tick:0.18, limit:180, arrival:2, firstArrival:1, growth:4, maxLength:57, patience:3, lossDuration:1.2 };
   const menus = {
     coffee: {americano:'아메리카노', latte:'카페라떼', vanilla:'바닐라라떼', mocha:'카페모카', cappuccino:'카푸치노', cream:'크림커피'},
     smoothie: {berry:'딸기스무디', mango:'망고스무디', yogurt:'요거트스무디'},
@@ -27,33 +27,24 @@
     return null;
   }
   // Head to tail. Even the longest body leaves a connected route to every menu slot.
-  const spawnTrail = [
-    [4,10], [3,10], [2,10], [1,10], [0,10], [0,9], [0,8], [0,7],
-    [0,6], [0,5], [0,4], [0,3], [0,2], [0,1], [0,0], [1,0],
-    [2,0], [3,0], [4,0], [5,0], [6,0], [7,0], [8,0], [8,1],
-    [8,2], [8,3], [8,4], [8,5], [8,6], [8,7], [8,8], [8,9],
-    [8,10], [7,10], [6,10], [6,9], [7,9], [7,8], [7,7], [7,6],
-    [6,6], [5,6], [5,5], [6,5], [7,5], [7,4], [7,3], [7,2],
-    [7,1], [6,1], [5,1], [4,1], [3,1], [2,1], [1,1], [1,2],
-    [1,3]
-  ];
-  // The first two slots span the board. Additional choices fill the gaps.
-  // The last two slots are reserved for exit and back.
-  const menuLayouts = [
-    [[6,2], [1,8], [5,7], [4,3], [3,6], [1,5], [6,4], [6,8]],
-    [[6,3], [1,9], [2,7], [6,8], [1,5], [4,2], [2,3], [5,7]],
-    [[6,3], [1,9], [2,2], [6,8], [3,8], [2,6], [3,5], [1,4]],
-    [[6,2], [1,9], [5,8], [3,2], [2,5], [3,7], [5,4], [2,8]],
-    [[6,2], [1,8], [6,7], [2,2], [3,6], [1,5], [3,4], [4,2]],
-    [[1,9], [6,3], [3,5], [4,2], [2,3], [6,7], [1,6], [5,8]],
-    [[1,9], [6,2], [1,5], [4,3], [3,6], [6,8], [3,9], [2,2]],
-    [[1,8], [6,2], [3,9], [5,4], [3,3], [2,6], [6,8], [2,2]],
-    [[6,2], [1,9], [2,2], [2,5], [5,7], [3,8], [5,4], [3,3]],
-    [[6,3], [1,9], [2,3], [6,7], [2,6], [4,2], [3,8], [5,4]]
-  ];
-  function layoutShape(layout,count){
-    return layout.slice(0,count).map(([x,y])=>y*C.cols+x).sort((a,b)=>a-b).join(',');
+  // Fold the body into the lower corners and around the rim. The center
+  // column stays open even at maximum length.
+  const spawnTrail = [[5,12]];
+  const corners = [[0,12],[0,11],[4,11],[4,10],[0,10],[0,0],[10,0],
+    [10,12],[6,12],[6,11],[9,11],[9,10],[6,10]];
+  for (const [endX,endY] of corners) {
+    let [x,y] = spawnTrail.at(-1);
+    while (x !== endX || y !== endY) {
+      x += Math.sign(endX-x);
+      y += Math.sign(endY-y);
+      spawnTrail.push([x,y]);
+    }
   }
+  // Fill opposite corners first, even when the stage has only two choices.
+  const menuLayouts = [
+    [[1,2],[9,8],[9,2],[1,8],[5,5],[5,2],[3,8],[1,5],[9,5]],
+    [[9,2],[1,8],[1,2],[9,8],[5,5],[5,2],[7,8],[9,5],[1,5]]
+  ];
   const clone = x => JSON.parse(JSON.stringify(x));
   const option = (value,label) => ({value,label});
   class Game {
@@ -71,6 +62,7 @@
       this.spawn();
     }
     spawn(){
+     
       this.body=spawnTrail.slice(0,this.length).reverse();
       this.motionTail=null;
       const [x,y]=spawnTrail[0];this.position={x,y}; this.direction='up'; this.nextDirection='up'; this.moveTime=0;
@@ -80,17 +72,20 @@
       this.visit=null;this.order.mode=mode; this.started=true; this.spawn(); this.phase='play';
       this.lastChoice=mode==='takeout'?'포장':'매장';
     }
-    preview(reason='next'){ if(reason==='next')this.visit=null;this.spawn(); this.phase='preview'; this.sceneTime=reason==='collision'?.75:.34;this.previewReason=reason; }
+    preview(reason='next'){ if(reason==='next')this.visit=null;this.spawn();
+      if(this.visit?.board.targets.some(t=>this.body.some(([x,y])=>x===t.x && y===t.y)))this.visit=null;
+      if(reason==='next' && this.definition().kind==='temp'){this.phase='play';return;}
+      this.phase='preview'; this.sceneTime=reason==='collision'?.75:.34;this.previewReason=reason; }
     definition(){
       const a=this.order.items;
       const defs=[
         ['무엇을 주문하시겠어요?', '첫 번째 음료 · 범주', menuOptions(categories), 'category','음료 이름을 고르기 전에 종류부터 골라 보세요.'],
         ['첫 번째 음료를 골라주세요', '첫 번째 음료 · 메뉴', menuOptions(menus[this.order.category]), 'drink','같은 종류끼리 모여 있어요.'],
-        ['따뜻하게, 차갑게?', (drinks[a[0].drink]||'첫 번째 음료')+' · 온도', [option('HOT','HOT'),option('ICE','ICE')], 'temp','따뜻한 잔에는 HOT이라고 써 있어요.'],
+        ['원하는 온도 칸으로 이동하세요', (drinks[a[0].drink]||'첫 번째 음료')+' · 온도', [option('HOT','HOT'),option('ICE','ICE')], 'temp','따뜻한 잔에는 HOT이라고 써 있어요.'],
         ['몇 잔 필요하세요?', '첫 번째 음료 · 수량', [1,2,3].map(v=>option(v,v+'잔')), 'qty','숫자 있는 쪽으로 가시면 돼요.'],
         ['두 번째 음료는 어느 분류인가요?', '두 번째 · 분류', menuOptions(categories), 'category','다른 음료도 분류부터 고르세요.'],
         ['두 번째 음료를 골라주세요', '두 번째 음료 · 메뉴', menuOptions(menus[this.order.secondCategory]), 'drink','초콜릿도 음료 메뉴에 있어요.'],
-        ['따뜻하게, 차갑게?', (drinks[a[1].drink]||'두 번째 음료')+' · 온도', [option('HOT','HOT'),option('ICE','ICE')], 'temp','차가운 잔은 ICE래요.'],
+        ['원하는 온도 칸으로 이동하세요', (drinks[a[1].drink]||'두 번째 음료')+' · 온도', [option('HOT','HOT'),option('ICE','ICE')], 'temp','차가운 잔은 ICE래요.'],
         ['몇 잔 필요하세요?', '두 번째 음료 · 수량', [1,2,3].map(v=>option(v,v+'잔')), 'qty','필요한 만큼 고르시면 돼요.'],
         ['주문이 맞는지 확인해주세요', '주문 내역 확인', [option('confirm','결제하기'),option('edit0','첫 음료 수정'),option('edit1','둘째 음료 수정'),option('mode','포장 변경')], 'review','내역을 먼저 보시면 돼요.'],
         ['어떤 카드로 결제하세요?', '결제수단', [option('credit','신용카드'),option('debit','체크카드')], 'payment','카드 종류를 고르시면 돼요.'],
@@ -106,20 +101,28 @@
       const showBack=count>=3 || this.history.length>0;
       const key=this.stage+'/'+menu+'/'+showBack;
       if(this.visit?.key===key)return this.visit.board;
+      const controls=(count>=3?1:0)+(showBack?1:0)+1;
       const previous=this.lastLayouts.get(menu);
-      const available=menuLayouts.filter(layout=>layoutShape(layout,count)!==previous);
-      const layout=available[Math.floor(this.random()*available.length)];
-      this.lastLayouts.set(menu,layoutShape(layout,count));
+      const alternatives=menuLayouts.filter(layout=>layout!==previous);
+      const pool=alternatives.length ? alternatives : menuLayouts;
+      const layout=pool[Math.floor(this.random()*pool.length)];
+      this.lastLayouts.set(menu,layout);
       const spots=layout.slice(0,count);
       for(let i=count-1;i>0;i--){
         const j=Math.floor(this.random()*(i+1));
         [spots[i],spots[j]]=[spots[j],spots[i]];
       }
       const targets=d.options.map((o,i)=>({...o,x:spots[i][0],y:spots[i][1],type:'choice'}));
-      if(count>=3)targets.push({value:'exit',label:'나가기',x:layout[6][0],y:layout[6][1],type:'exit'});
-      if(showBack)targets.push({value:'back',label:'뒤로',x:layout[7][0],y:layout[7][1],type:'back'});
+      let controlIndex=count;
+      if(count>=3){const [x,y]=layout[controlIndex++];targets.push({value:'exit',label:'나가기',x,y,type:'exit'});}
+      for (const [x,y] of layout.slice(controlIndex, count + controls)) {
+        targets.push({value:'back',label:'뒤로',x,y,type:'back'});
+      }
       this.visit={key,board:{targets}};
       return this.visit.board;
+    }
+    get stepInterval(){
+      return C.tick - 0.002 * Math.min(this.stage, 10, this.furthestStage);
     }
     segmentPosition(index,progress){
       const here=this.body[index];
@@ -185,7 +188,9 @@
       this.event='select';
       if(next==='end')this.finish();
       else if(next==='card')this.phase='card';
-      else {this.stage=next;this.furthestStage=Math.max(this.furthestStage,next===11?8:next);this.preview();}
+      else {this.stage=next;this.furthestStage=Math.max(this.furthestStage,next===11?8:next);
+        this.preview();
+        if(d.kind==="qty"){this.event="packed";this.sceneTime=.85;}}
     }
     insertCard(){if(this.phase==='card'){this.stage=10;this.event='card';this.preview();}}
     hint(){if(this.phase==='play'){this.phase='hint';this.event='hint';}}
@@ -230,9 +235,12 @@
       this.followDirection=null;
       const p={...this.position};
       switch(this.direction){case 'left':p.x--;break;case 'up':p.y--;break;case 'right':p.x++;break;case 'down':p.y++;break;}
-      if(p.x<0||p.x>=C.cols||p.y<0||p.y>=C.rows){this.collision();return;}
+      const outside=p.x<0||p.x>=C.cols||p.y<0||p.y>=C.rows;
       const occupied=this.body.length>=this.length?this.body.slice(1):this.body;
-      if(occupied.some(v=>v[0]===p.x&&v[1]===p.y)){this.collision();return;}
+      if(outside || occupied.some(v=>v[0]===p.x && v[1]===p.y)){
+        this.collision();
+        return;
+      }
       this.motionTail=this.body[0];
       this.position=p;this.body.push([p.x,p.y]);if(this.body.length>this.length)this.body.shift();this.metrics.moves++;
       const hit=this.board().targets.find(o=>o.x===p.x&&o.y===p.y);
@@ -257,7 +265,7 @@
         if(this.sceneTime<=0){this.phase='play';this.moveTime=0;}
       } else if(this.phase==='play'){
         this.moveTime+=dt;
-        while(this.moveTime+1e-8>=C.tick&&this.phase==='play'){this.moveTime-=C.tick;this.move();}
+        while(this.phase==='play' && this.moveTime+1e-8>=this.stepInterval){this.moveTime-=this.stepInterval;this.move();}
       }
     }
   }
